@@ -2479,12 +2479,27 @@ int mu_dropdown_ex(mu_Context* ctx, int* selected, const(char*)* items,
         ctx.hover_root = ctx.next_hover_root = cnt;
         mu_bring_to_front(ctx, cnt);
     }
-
-    // popup content
-    if (mu_begin_popup(ctx, "!dropdown"))
+    // keep it below the trigger every frame, since autosize gives it a zero
+    // width on its first frame and mu_begin_window_ex then resets it to 0,0
+    mu_Id pid = mu_get_id(ctx, cast(const(char)*) "!dropdown", 9);
+    mu_Container* pcnt = mu_get_container2(ctx, pid, MU_OPT_CLOSED);
+    if (pcnt && pcnt.open)
     {
-        int width = r.w - ctx.style.padding * 2;
-        mu_layout_row(ctx, 1, &width, 0);
+        pcnt.rect.x = r.x;
+        pcnt.rect.y = r.y + r.h;
+        pcnt.rect.w = r.w;
+    }
+
+    // popup content, items flush with the popup edges and each other
+    int padding = ctx.style.padding;
+    ctx.style.padding = 0;
+    int open = mu_begin_popup(ctx, "!dropdown");
+    ctx.style.padding = padding;
+    if (open)
+    {
+        int spacing = ctx.style.spacing;
+        ctx.style.spacing = 0;
+        mu_layout_row(ctx, 1, &r.w, 0);
         for (int i; i < item_count; i++)
         {
             if (mu_button(ctx, items[i]))
@@ -2495,6 +2510,7 @@ int mu_dropdown_ex(mu_Context* ctx, int* selected, const(char*)* items,
                 mu_get_current_container(ctx).open = 0;
             }
         }
+        ctx.style.spacing = spacing;
         mu_end_popup(ctx);
     }
 
