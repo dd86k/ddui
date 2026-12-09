@@ -6,8 +6,6 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ddui is a BetterC-compatible Immediate Mode UI library written in D, ported from [rxi/microui](https://github.com/rxi/microui). The library generates drawing commands (text, shapes, icons) but does no rendering itself — rendering must be implemented by the application.
 
-**Status**: No longer maintained.
-
 ## Build Commands
 
 Important: Currently, dmd 2.112 has issues compiling BetterC code. Switch to `gdc` or `ldc2` for testing.
@@ -22,15 +20,15 @@ Both demos require SDL2 dynamic libraries to be installed.
 **Demo application** (multi-window):
 ```
 dub build ddui:demo                          # default (GL 1.1)
-dub build ddui:demo --configuration=gl11     # OpenGL 1.1
-dub build ddui:demo --configuration=gl33     # OpenGL 3.3
+dub build ddui:demo --config=gl11            # OpenGL 1.1
+dub build ddui:demo --config=gl33            # OpenGL 3.3
 ```
 
 **Demo application** (full-window):
 ```
 dub build ddui:demo_app                          # default (GL 1.1)
-dub build ddui:demo_app --configuration=gl11     # OpenGL 1.1
-dub build ddui:demo_app --configuration=gl33     # OpenGL 3.3
+dub build ddui:demo_app --config=gl11            # OpenGL 1.1
+dub build ddui:demo_app --config=gl33            # OpenGL 3.3
 ```
 
 There is no test suite. The demo application serves as the functional test.
