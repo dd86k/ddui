@@ -702,6 +702,7 @@ mu_Rect mu_expand_rect(mu_Rect rect, int n)
     return mu_Rect(rect.x - n, rect.y - n, rect.w + n * 2, rect.h + n * 2);
 }
 
+/// Calculate intersection of two rectangles, zero-sized if they don't overlap.
 mu_Rect mu_intersect_rects(mu_Rect r1, mu_Rect r2)
 {
     int x1 = mu_max(r1.x, r2.x);
@@ -719,6 +720,7 @@ mu_Rect mu_intersect_rects(mu_Rect r1, mu_Rect r2)
     return mu_Rect(x1, y1, x2 - x1, y2 - y1);
 }
 
+/// Returns nonzero if point p lies inside rectangle r.
 int rect_overlaps_vec2(mu_Rect r, mu_Vec2 p)
 {
     return p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h;
@@ -743,6 +745,9 @@ void mu_draw_frame(mu_Context* ctx, mu_Rect rect, int colorid)
     }
 }
 
+/// Initiates context by zeroing the context and sets style, or the default style
+/// if null.
+/// Set `text_width` and `text_height` before `mu_begin`.
 void mu_init(mu_Context* ctx, mu_Style *style = null)
 {
     memset(ctx, 0, mu_Context.sizeof);
@@ -772,6 +777,7 @@ void mu_destroy(mu_Context* ctx)
     free(ctx);
 }
 
+/// Starts a frame, resetting the command list and per-frame state.
 void mu_begin(mu_Context* ctx)
 {
     assert(ctx.text_width && ctx.text_height, "ctx.text_width && ctx.text_height");
@@ -790,6 +796,8 @@ void mu_begin(mu_Context* ctx)
     ctx.frame++;
 }
 
+/// qsort comparator ordering containers by z-index.
+/// NOTE: unused, `mu_end` sorts in place.
 int mu_compare_zindex(const void* a, const void* b)
 {
     mu_Container *A = cast(mu_Container*) a;
@@ -797,6 +805,8 @@ int mu_compare_zindex(const void* a, const void* b)
     return A.zindex - B.zindex;
 }
 
+/// Ends a frame, applying scroll and tab focus, resetting input and linking
+/// root containers by z-index.
 void mu_end(mu_Context* ctx)
 {
     // check stacks
@@ -895,6 +905,7 @@ void mu_end(mu_Context* ctx)
     ctx.command_list.items[ctx.root_list.items[n - 1].tail_idx].jump.dst_idx = cast(int)ctx.command_list.idx;
 }
 
+/// Gives keyboard focus to control id, or clears it with 0.
 void mu_set_focus(mu_Context* ctx, mu_Id id)
 {
     ctx.focus = id;
@@ -904,6 +915,7 @@ void mu_set_focus(mu_Context* ctx, mu_Id id)
 /// 32bit fnv-1a hash
 private enum HASH_INITIAL = 0x811c_9dc5;
 
+/// Folds size bytes of data into hash with FNV-1a.
 private
 void mu_hash(mu_Id* hash, const(void)* data, size_t size)
 {
@@ -914,6 +926,7 @@ void mu_hash(mu_Id* hash, const(void)* data, size_t size)
     }
 }
 
+/// Get ID for data, hashed on top of the ID stack. Also stored in `last_id`.
 mu_Id mu_get_id(mu_Context* ctx, const(void)* data, size_t size)
 {
     int idx = cast(int)ctx.id_stack.idx;
@@ -923,33 +936,41 @@ mu_Id mu_get_id(mu_Context* ctx, const(void)* data, size_t size)
     return res;
 }
 
+// TODO: Consider mu_push_id2(mu_Context* ctx, mu_Id id)
+/// Push an ID derived from data so the following controls get unique IDs.
 void mu_push_id(mu_Context* ctx, const void* data, int size)
 {
     ctx.id_stack.push(mu_get_id(ctx, data, size));
 }
 
+/// Pop the ID pushed by `mu_push_id`.
 void mu_pop_id(mu_Context* ctx)
 {
     ctx.id_stack.pop();
 }
 
+/// Push a rect intersected with the current clip rectangle.
 void mu_push_clip_rect(mu_Context* ctx, mu_Rect rect)
 {
     mu_Rect last = mu_get_clip_rect(ctx);
     ctx.clip_stack.push(mu_intersect_rects(rect, last));
 }
 
+/// Pop the clip rectangle pushed by `mu_push_clip_rect`.
 void mu_pop_clip_rect(mu_Context* ctx)
 {
     ctx.clip_stack.pop();
 }
 
+/// Get the current clip rectangle.
 mu_Rect mu_get_clip_rect(mu_Context* ctx)
 {
     assert(ctx.clip_stack.idx > 0, "ctx.clip_stack.idx > 0");
     return ctx.clip_stack.items[ctx.clip_stack.idx - 1];
 }
 
+/// Check how r is clipped by the current clip rectangle: 0, `MU_CLIP_PART` or
+/// `MU_CLIP_ALL`.
 int mu_check_clip(mu_Context* ctx, mu_Rect r)
 {
     mu_Rect cr = mu_get_clip_rect(ctx);
@@ -966,6 +987,7 @@ int mu_check_clip(mu_Context* ctx, mu_Rect r)
     return MU_CLIP_PART;
 }
 
+/// Push a layout over body_ offset by scroll, with one full-width row.
 void mu_push_layout(mu_Context* ctx, mu_Rect body_, mu_Vec2 scroll)
 {
     mu_Layout layout = void;
@@ -977,11 +999,13 @@ void mu_push_layout(mu_Context* ctx, mu_Rect body_, mu_Vec2 scroll)
     mu_layout_row(ctx, 1, &width, 0);
 }
 
+/// Get current layout.
 mu_Layout* mu_get_layout(mu_Context* ctx)
 {
     return &ctx.layout_stack.items[ctx.layout_stack.idx - 1];
 }
 
+/// Pop the current container with its layout and ID, recording its content size.
 void mu_pop_container(mu_Context* ctx)
 {
     mu_Container* cnt = mu_get_current_container(ctx);
@@ -994,12 +1018,15 @@ void mu_pop_container(mu_Context* ctx)
     mu_pop_id(ctx);
 }
 
+/// Container currently being built.
 mu_Container* mu_get_current_container(mu_Context* ctx)
 {
     assert(ctx.container_stack.idx > 0, "ctx.container_stack.idx > 0");
     return ctx.container_stack.items[ctx.container_stack.idx - 1];
 }
 
+/// Get container for id from the pool, created if missing. Null if missing and opt
+/// has `MU_OPT_CLOSED`.
 mu_Container* mu_get_container2(mu_Context* ctx, mu_Id id, int opt)
 {
     // try to get existing container from pool
@@ -1032,6 +1059,8 @@ mu_Container* mu_get_container2(mu_Context* ctx, mu_Id id, int opt)
     return cnt;
 }
 
+/// Get container named name, created if missing.
+/// Pass -1 for len if string is nul-terminated, otherwise its length in Bytes.
 mu_Container* mu_get_container(mu_Context* ctx, const(char)* name, int len = -1)
 {
     if (len < 0) len = cast(int) strlen(name);
@@ -1039,6 +1068,7 @@ mu_Container* mu_get_container(mu_Context* ctx, const(char)* name, int len = -1)
     return mu_get_container2(ctx, id, 0);
 }
 
+/// Move container's z-index above all other containers.
 void mu_bring_to_front(mu_Context* ctx, mu_Container* cnt)
 {
     cnt.zindex = ++ctx.last_zindex;
@@ -1048,6 +1078,9 @@ void mu_bring_to_front(mu_Context* ctx, mu_Container* cnt)
 ** pool
 **============================================================================*/
 
+/// Init pool.
+///
+/// Claims the least recently used pool slot for id and returns its index.
 int mu_pool_init(mu_Context* ctx, mu_PoolItem* items, int len, mu_Id id)
 {
     int i, n = -1, f = ctx.frame;
@@ -1065,6 +1098,7 @@ int mu_pool_init(mu_Context* ctx, mu_PoolItem* items, int len, mu_Id id)
     return n;
 }
 
+/// Get index of id in the pool, or -1.
 int mu_pool_get(mu_Context* ctx, mu_PoolItem* items, int len, mu_Id id)
 {
     for (int i = 0; i < len; i++)
@@ -1077,6 +1111,7 @@ int mu_pool_get(mu_Context* ctx, mu_PoolItem* items, int len, mu_Id id)
     return -1;
 }
 
+/// Mark pool slot idx as used this frame.
 void mu_pool_update(mu_Context* ctx, mu_PoolItem* items, int idx)
 {
     items[idx].last_update = ctx.frame;
@@ -1086,11 +1121,13 @@ void mu_pool_update(mu_Context* ctx, mu_PoolItem* items, int idx)
 ** input handlers
 **============================================================================*/
 
+/// Set the mouse position.
 void mu_input_mousemove(mu_Context* ctx, int x, int y)
 {
     ctx.mouse_pos = mu_Vec2(x, y);
 }
 
+/// Mark mouse button button as down and pressed (`MU_MOUSE_*`) at x, y.
 void mu_input_mousedown(mu_Context* ctx, int x, int y, int btn)
 {
     mu_input_mousemove(ctx, x, y);
@@ -1098,29 +1135,35 @@ void mu_input_mousedown(mu_Context* ctx, int x, int y, int btn)
     ctx.mouse_pressed |= btn;
 }
 
+/// Release mouse button button (`MU_MOUSE_*`) at x, y.
 void mu_input_mouseup(mu_Context* ctx, int x, int y, int btn)
 {
     mu_input_mousemove(ctx, x, y);
     ctx.mouse_down &= ~btn;
 }
 
+/// Add x, y to this frame's scroll delta.
 void mu_input_scroll(mu_Context* ctx, int x, int y)
 {
     ctx.scroll_delta.x += x;
     ctx.scroll_delta.y += y;
 }
 
+/// Press keyboard key (`MU_KEY_*`).
 void mu_input_keydown(mu_Context* ctx, int key)
 {
     ctx.key_pressed |= key;
     ctx.key_down |= key;
 }
 
+/// Release keyboard key (`MU_KEY_*`).
 void mu_input_keyup(mu_Context* ctx, int key)
 {
     ctx.key_down &= ~key;
 }
 
+/// Append UTF-8 text input for this frame, cut at a codepoint boundary when
+/// full. tlen is -1 for nul-terminated.
 void mu_input_text(mu_Context* ctx, const(char)* text, int tlen = -1)
 {
     if (tlen < 0) tlen = cast(int) strlen(text);
@@ -1208,7 +1251,6 @@ mu_Command[] mu_command_range(mu_Context* ctx)
 ///     ctx = ddui context.
 ///     cmd = Command pointer, needs to be intiated to null.
 /// Returns: 1 while there are commands.
-// Initialize cmd to null, call in a while loop. Returns 1 while commands remain.
 int mu_get_next_command(mu_Context* ctx, mu_Command** cmd)
 {
     if (*cmd)
@@ -1230,6 +1272,7 @@ int mu_get_next_command(mu_Context* ctx, mu_Command** cmd)
     return 0;
 }
 
+/// Deprecated alias of `mu_get_next_command`.
 deprecated("Use mu_get_next_command.")
 int mu_next_command(mu_Context* ctx, mu_Command** cmd)
 {
@@ -1353,6 +1396,8 @@ unittest
     assert(frame(ctx, "b") == false);
 }
 
+/// Push a JUMP command to idx.
+/// Returns: JUMP's own index.
 int mu_push_jump(mu_Context* ctx, int idx)
 {
     mu_Command *cmd = mu_push_command(ctx, MU_COMMAND_JUMP);
@@ -1361,12 +1406,14 @@ int mu_push_jump(mu_Context* ctx, int idx)
     return cast(int)(ctx.command_list.idx - 1);
 }
 
+/// Push a CLIP command for rect.
 void mu_set_clip(mu_Context* ctx, mu_Rect rect)
 {
     mu_Command* cmd = mu_push_command(ctx, MU_COMMAND_CLIP/*, mu_ClipCommand.sizeof*/);
     cmd.clip.rect = rect;
 }
 
+/// Push a filled rectangle, clipped to the current clip rectangle.
 void mu_draw_rect(mu_Context* ctx, mu_Rect rect, mu_Color color)
 {
     rect = mu_intersect_rects(rect, mu_get_clip_rect(ctx));
@@ -1378,6 +1425,7 @@ void mu_draw_rect(mu_Context* ctx, mu_Rect rect, mu_Color color)
     }
 }
 
+/// Draw a 1px rectangle outline.
 void mu_draw_box(mu_Context* ctx, mu_Rect rect, mu_Color color)
 {
     mu_draw_rect(ctx, mu_Rect(rect.x + 1, rect.y, rect.w - 2, 1), color);
@@ -1386,6 +1434,8 @@ void mu_draw_box(mu_Context* ctx, mu_Rect rect, mu_Color color)
     mu_draw_rect(ctx, mu_Rect(rect.x + rect.w - 1, rect.y, 1, rect.h), color);
 }
 
+/// Push a TEXT command at pos, wrapped in CLIP commands if partly clipped.
+/// len and width are -1 to compute them.
 void mu_draw_text(mu_Context* ctx, mu_Font font, const(char)* str, int len,
     mu_Vec2 pos, mu_Color color, int width = -1)
 {
@@ -1557,6 +1607,8 @@ unittest
     assert(ctx.command_list.idx == limit - 1);
 }
 
+/// Push an ICON command for icon id in rect, wrapped in CLIP commands if
+/// partly clipped.
 void mu_draw_icon(mu_Context* ctx, int id, mu_Rect rect, mu_Color color)
 {
     // do clip command if the rect isn't fully contained within the cliprect
@@ -1589,17 +1641,21 @@ void mu_draw_icon(mu_Context* ctx, int id, mu_Rect rect, mu_Color color)
 ** layout
 **============================================================================*/
 
+// How `mu_layout_set_next` places the next cell (`mu_Layout.next_type`).
 enum
 {
-    RELATIVE = 1,
-    ABSOLUTE = 2
+    RELATIVE = 1,   /// Offset by the layout body, moves the layout cursor past it.
+    ABSOLUTE = 2    /// Screen coordinates, layout cursor untouched.
 }
 
+/// Start a nested column layout in the next cell. Finish with
+/// `mu_layout_end_column`.
 void mu_layout_begin_column(mu_Context* ctx)
 {
     mu_push_layout(ctx, mu_layout_next(ctx), mu_Vec2(0, 0));
 }
 
+/// End a column layout, advancing the parent layout past it.
 void mu_layout_end_column(mu_Context* ctx)
 {
     mu_Layout* b = mu_get_layout(ctx);
@@ -1612,6 +1668,8 @@ void mu_layout_end_column(mu_Context* ctx)
     a.max.y = mu_max(a.max.y, b.max.y);
 }
 
+/// Start a row of items cells. Null widths keeps the previous ones. Zero uses
+/// the default size, negative is relative to the far edge.
 void mu_layout_row(mu_Context* ctx, int items, const(int)* widths, int height)
 {
     mu_Layout* layout = mu_get_layout(ctx);
@@ -1626,16 +1684,20 @@ void mu_layout_row(mu_Context* ctx, int items, const(int)* widths, int height)
     layout.item_index = 0;
 }
 
+/// Set the cell width used when the row has no items.
 void mu_layout_width(mu_Context* ctx, int width)
 {
     mu_get_layout(ctx).size.x = width;
 }
 
+/// Set the row height, 0 for the default.
 void mu_layout_height(mu_Context* ctx, int height)
 {
     mu_get_layout(ctx).size.y = height;
 }
 
+/// Place the next cell at r, relative to the layout body if relative is
+/// nonzero, else absolute.
 void mu_layout_set_next(mu_Context* ctx, mu_Rect r, int relative)
 {
     mu_Layout* layout = mu_get_layout(ctx);
@@ -1656,6 +1718,7 @@ private int mu_title_height(mu_Context* ctx)
     return mu_max(ctx.style.title_height, mu_row_height(ctx));
 }
 
+/// Get rectangle of the next layout cell, advancing the layout.
 mu_Rect mu_layout_next(mu_Context* ctx)
 {
     mu_Layout* layout = mu_get_layout(ctx);
@@ -1727,6 +1790,7 @@ mu_Rect mu_layout_next(mu_Context* ctx)
 ** controls
 **============================================================================*/
 
+/// Returns nonzero if the current root container is the hovered one.
 int mu_in_hover_root(mu_Context* ctx)
 {
     size_t i = ctx.container_stack.idx;
@@ -1746,6 +1810,8 @@ int mu_in_hover_root(mu_Context* ctx)
     return 0;
 }
 
+/// Draw a control frame, shifting colorid to its hover or focus variant.
+/// Skipped with `MU_OPT_NOFRAME`.
 void mu_draw_control_frame(mu_Context* ctx, mu_Id id, mu_Rect rect,
     int colorid, int opt)
 {
@@ -1757,6 +1823,8 @@ void mu_draw_control_frame(mu_Context* ctx, mu_Id id, mu_Rect rect,
     ctx.mu_draw_frame(ctx, rect, colorid);
 }
 
+/// Draw str in rect with the style font, aligned by `MU_OPT_ALIGNCENTER` or
+/// `MU_OPT_ALIGNRIGHT` and clipped to rect.
 void mu_draw_control_text(mu_Context* ctx, const(char)* str,
     mu_Rect rect, int colorid, int opt, int len = -1)
 {
@@ -1784,6 +1852,8 @@ void mu_draw_control_text(mu_Context* ctx, const(char)* str,
     mu_pop_clip_rect(ctx);
 }
 
+/// Returns nonzero if the mouse is over rect, inside the clip rectangle and the hovered
+/// root container.
 int mu_mouse_over(mu_Context* ctx, mu_Rect rect)
 {
     return rect_overlaps_vec2(rect, ctx.mouse_pos) &&
@@ -1791,6 +1861,8 @@ int mu_mouse_over(mu_Context* ctx, mu_Rect rect)
         mu_in_hover_root(ctx);
 }
 
+/// Update hover and focus for control id at rect. Call once per frame for each
+/// custom control.
 void mu_update_control(mu_Context* ctx, mu_Id id, mu_Rect rect, int opt)
 {
     int mouseover = mu_mouse_over(ctx, rect);
@@ -1840,6 +1912,7 @@ void mu_update_control(mu_Context* ctx, mu_Id id, mu_Rect rect, int opt)
     }
 }
 
+/// Draw text word-wrapped to the layout width. Newlines start a new line.
 void mu_text(mu_Context* ctx, const(char)* text, int len = -1)
 {
     if (len < 0) len = cast(int) strlen(text);
@@ -1881,11 +1954,14 @@ void mu_text(mu_Context* ctx, const(char)* text, int len = -1)
     mu_layout_end_column(ctx);
 }
 
+/// Draw one line of text in the next cell.
 void mu_label(mu_Context* ctx, const(char)* text, int len = -1)
 {
     mu_draw_control_text(ctx, text, mu_layout_next(ctx), MU_COLOR_TEXT, 0, len);
 }
 
+/// Place a button with a label and/or icon, label may be null. `MU_RES_SUBMIT` on click
+/// or Return.
 int mu_button_ex(mu_Context* ctx, const(char)* label, int icon, int opt, int len = -1)
 {
     if (len < 0 && label) len = cast(int) strlen(label);
@@ -1922,6 +1998,7 @@ int mu_button_ex(mu_Context* ctx, const(char)* label, int icon, int opt, int len
     return res;
 }
 
+/// Place Checkbox toggling state. `MU_RES_CHANGE` when toggled.
 int mu_checkbox(mu_Context* ctx, const(char)* label, int* state, int len = -1)
 {
     int res = 0;
@@ -2064,6 +2141,8 @@ unittest
     assert(mu_textbox_hit(ctx, null, u.ptr, 4, 0, 29) == 4);
 }
 
+/// Place a single-line text box editing buf (bufsz bytes) in r. `MU_RES_CHANGE` on
+/// edit, `MU_RES_SUBMIT` on Return.
 int mu_textbox_raw(mu_Context* ctx, char* buf, int bufsz, mu_Id id, mu_Rect r,
     int opt, int length = -1)
 {
@@ -2289,6 +2368,8 @@ int mu_textbox_raw(mu_Context* ctx, char* buf, int bufsz, mu_Id id, mu_Rect r,
     return res;
 }
 
+/// Place a shift-click text editing for number controls. 1 while value is being edited
+/// as text.
 int mu_number_textbox(mu_Context* ctx, mu_Real* value, mu_Rect r, mu_Id id)
 {
     if (ctx.mouse_pressed == MU_MOUSE_LEFT &&
@@ -2317,6 +2398,8 @@ int mu_number_textbox(mu_Context* ctx, mu_Real* value, mu_Rect r, mu_Id id)
     return 0;
 }
 
+/// Place text box in the next cell, identified by the buf pointer. See
+/// `mu_textbox_raw`.
 int mu_textbox_ex(mu_Context* ctx, char* buf, int bufsz, int opt, int length = -1)
 {
     mu_Id id = mu_get_id(ctx, &buf, buf.sizeof);
@@ -2324,6 +2407,8 @@ int mu_textbox_ex(mu_Context* ctx, char* buf, int bufsz, int opt, int length = -
     return mu_textbox_raw(ctx, buf, bufsz, id, r, opt, length);
 }
 
+/// Place a slider for value in low to high, snapped to step unless 0, labeled with
+/// printf fmt. `MU_RES_CHANGE` on change.
 int mu_slider_ex(mu_Context* ctx, mu_Real* value, mu_Real low, mu_Real high,
     mu_Real step, const(char)* fmt, int opt)
 {
@@ -2408,6 +2493,8 @@ void mu_progress_ex(mu_Context* ctx, mu_Real value, mu_Real low, mu_Real high,
     }
 }
 
+/// Place a number field, dragging changes value by step per pixel, labeled with printf
+/// fmt. `MU_RES_CHANGE` on change.
 int mu_number_ex(mu_Context* ctx, mu_Real* value, mu_Real step,
     const(char)* fmt, int opt)
 {
@@ -2446,6 +2533,8 @@ int mu_number_ex(mu_Context* ctx, mu_Real* value, mu_Real step,
     return res;
 }
 
+/// Place a dropdown picking one of item_count items into selected. `MU_RES_CHANGE` on
+/// selection.
 int mu_dropdown_ex(mu_Context* ctx, int* selected, const(char*)* items,
     int item_count, int opt)
 {
@@ -2518,6 +2607,7 @@ int mu_dropdown_ex(mu_Context* ctx, int* selected, const(char*)* items,
     return res;
 }
 
+/// Place a shared header and tree node control. `MU_RES_ACTIVE` while expanded.
 int mu_header2(mu_Context* ctx, const(char)* label, int istreenode, int opt, int len = -1)
 {
     if (len < 0) len = cast(int) strlen(label);
@@ -2575,11 +2665,14 @@ int mu_header2(mu_Context* ctx, const(char)* label, int istreenode, int opt, int
     return expanded ? MU_RES_ACTIVE : 0;
 }
 
+/// Place a collapsible header. `MU_RES_ACTIVE` while expanded, `MU_OPT_EXPANDED` starts
+/// it expanded.
 int mu_header_ex(mu_Context* ctx, const(char)* label, int opt, int len = -1)
 {
     return mu_header2(ctx, label, 0, opt, len);
 }
 
+/// Start a tree node. While `MU_RES_ACTIVE`, emit children then call `mu_end_treenode`.
 int mu_begin_treenode_ex(mu_Context* ctx, const(char)* label, int opt, int len = -1)
 {
     int res = mu_header2(ctx, label, 1, opt, len);
@@ -2591,12 +2684,15 @@ int mu_begin_treenode_ex(mu_Context* ctx, const(char)* label, int opt, int len =
     return res;
 }
 
+/// End a tree node begun with `mu_begin_treenode_ex`.
 void mu_end_treenode(mu_Context* ctx)
 {
     mu_get_layout(ctx).indent -= ctx.style.indent;
     mu_pop_id(ctx);
 }
 
+/// Draw and handles a vertical scrollbar for cnt when content cs is taller
+/// than b.
 private
 void mu_scrollbar(mu_Context* ctx, mu_Container* cnt,
     mu_Rect* b, ref mu_Vec2 cs, const(char)* name)
@@ -2645,6 +2741,7 @@ void mu_scrollbar(mu_Context* ctx, mu_Container* cnt,
     }
 }
 
+/// Add scrollbars to container as needed, shrinking body_ to fit them.
 void mu_scrollbars(mu_Context* ctx, mu_Container* cnt, mu_Rect* body_)
 {
     int sz = ctx.style.scrollbar_size;
@@ -2668,6 +2765,8 @@ void mu_scrollbars(mu_Context* ctx, mu_Container* cnt, mu_Rect* body_)
     mu_pop_clip_rect(ctx);
 }
 
+/// Set up container's body with scrollbars (unless `MU_OPT_NOSCROLL`) and a padded
+/// layout.
 void mu_push_container_body(mu_Context* ctx, mu_Container* cnt, mu_Rect body_, int opt)
 {
     if (~opt & MU_OPT_NOSCROLL)
@@ -2702,9 +2801,8 @@ void mu_end_menubar(mu_Context* ctx)
     ctx.in_menubar = 0;
 }
 
-// Shared implementation for top-level menus (`in_bar`) and submenus.
-// Returns MU_RES_ACTIVE while the menu is open; the caller must then emit menu
-// content and call the matching end function.
+/// Shared `mu_begin_menu` (in_bar) and `mu_begin_submenu`. `MU_RES_ACTIVE`
+/// while open, then emit items and call the matching end.
 private
 int mu_menu_begin(mu_Context* ctx, const(char)* label, int len, int in_bar)
 {
@@ -2854,7 +2952,7 @@ int mu_menu_begin(mu_Context* ctx, const(char)* label, int len, int in_bar)
     return MU_RES_ACTIVE;
 }
 
-// Called by mu_end_menu and mu_end_submenu
+/// Shared end of `mu_end_menu` and `mu_end_submenu`.
 private
 void mu_menu_end(mu_Context* ctx)
 {
@@ -2966,6 +3064,8 @@ void mu_menu_separator(mu_Context* ctx)
         ctx.style.colors[MU_COLOR_BORDER]);
 }
 
+/// Begin a root container container, emitting its head JUMP, tracking hover and
+/// resetting clipping.
 void mu_begin_root_container(mu_Context* ctx, mu_Container* cnt)
 {
     ctx.container_stack.push(cnt);
@@ -2985,6 +3085,7 @@ void mu_begin_root_container(mu_Context* ctx, mu_Container* cnt)
     ctx.clip_stack.push(unclipped_rect);
 }
 
+/// End the current root container, emitting its tail JUMP.
 void mu_end_root_container(mu_Context* ctx)
 {
     // push tail 'goto' jump command and set head 'skip' command. the final steps
@@ -2997,6 +3098,8 @@ void mu_end_root_container(mu_Context* ctx)
     mu_pop_container(ctx);
 }
 
+/// Window titled title, placed at rect on first use. `MU_RES_ACTIVE` while
+/// open, then call `mu_end_window`.
 int mu_begin_window_ex(mu_Context* ctx, const(char)* title, mu_Rect rect, int opt, int len = -1)
 {
     if (len < 0) len = cast(int) strlen(title);
@@ -3093,12 +3196,14 @@ int mu_begin_window_ex(mu_Context* ctx, const(char)* title, mu_Rect rect, int op
     return MU_RES_ACTIVE;
 }
 
+/// End a window begun with `mu_begin_window_ex`.
 void mu_end_window(mu_Context* ctx)
 {
     mu_pop_clip_rect(ctx);
     mu_end_root_container(ctx);
 }
 
+/// Open popup name at the mouse cursor.
 void mu_open_popup(mu_Context* ctx, const(char)* name, int len = -1)
 {
     mu_Container* cnt = mu_get_container(ctx, name, len);  // len default propagates
@@ -3110,6 +3215,8 @@ void mu_open_popup(mu_Context* ctx, const(char)* name, int len = -1)
     mu_bring_to_front(ctx, cnt);
 }
 
+/// Autosized popup name, closed by clicking elsewhere. Nonzero while open, then
+/// call `mu_end_popup`.
 int mu_begin_popup(mu_Context* ctx, const(char)* name, int len = -1)
 {
     return mu_begin_window_ex(ctx, name, mu_Rect(0, 0, 0, 0),
@@ -3117,11 +3224,14 @@ int mu_begin_popup(mu_Context* ctx, const(char)* name, int len = -1)
         MU_OPT_NOSCROLL | MU_OPT_NOTITLE | MU_OPT_CLOSED, len);
 }
 
+/// End a popup begun with `mu_begin_popup`.
 void mu_end_popup(mu_Context* ctx)
 {
     mu_end_window(ctx);
 }
 
+/// Place scrollable panel name in the next cell. Returns its container, finish with
+/// `mu_end_panel`.
 mu_Container* mu_begin_panel_ex(mu_Context* ctx, const(char)* name, int opt, int len = -1)
 {
     if (len < 0) len = cast(int) strlen(name);
@@ -3139,6 +3249,7 @@ mu_Container* mu_begin_panel_ex(mu_Context* ctx, const(char)* name, int opt, int
     return cnt;
 }
 
+/// End a panel begun with `mu_begin_panel_ex`.
 void mu_end_panel(mu_Context* ctx)
 {
     mu_pop_clip_rect(ctx);
@@ -3156,118 +3267,142 @@ extern (D):
 private int slen(string s) { return cast(int) s.length; }
 private const(char)* sptr(string s) { return s.length ? s.ptr : "".ptr; }
 
+/// Center a text button. `MU_RES_SUBMIT` on click or Return.
 int mu_button(mu_Context* ctx, string label)
 {
     return mu_button_ex(ctx, sptr(label), 0, MU_OPT_ALIGNCENTER, slen(label));
 }
 
+/// D string overload of `mu_button_ex`.
 int mu_button_ex(mu_Context* ctx, string label, int icon, int opt)
 {
     return mu_button_ex(ctx, sptr(label), icon, opt, slen(label));
 }
 
+/// D string overload of `mu_checkbox`.
 int mu_checkbox(mu_Context* ctx, string label, int* state)
 {
     return mu_checkbox(ctx, sptr(label), state, slen(label));
 }
 
+/// D string overload of `mu_text`.
 void mu_text(mu_Context* ctx, string text)
 {
     mu_text(ctx, sptr(text), slen(text));
 }
 
+/// D string overload of `mu_label`.
 void mu_label(mu_Context* ctx, string text)
 {
     mu_label(ctx, sptr(text), slen(text));
 }
 
+/// Collapsible header, collapsed at start. `MU_RES_ACTIVE` while expanded.
 int mu_header(mu_Context* ctx, string label)
 {
     return mu_header_ex(ctx, sptr(label), 0, slen(label));
 }
 
+/// D string overload of `mu_header_ex`.
 int mu_header_ex(mu_Context* ctx, string label, int opt)
 {
     return mu_header_ex(ctx, sptr(label), opt, slen(label));
 }
 
+/// Tree node, collapsed at start. While `MU_RES_ACTIVE`, emit children then
+/// call `mu_end_treenode`.
 int mu_begin_treenode(mu_Context* ctx, string label)
 {
     return mu_begin_treenode_ex(ctx, sptr(label), 0, slen(label));
 }
 
+/// D string overload of `mu_begin_treenode_ex`.
 int mu_begin_treenode_ex(mu_Context* ctx, string label, int opt)
 {
     return mu_begin_treenode_ex(ctx, sptr(label), opt, slen(label));
 }
 
+/// Window titled title with default options. See `mu_begin_window_ex`.
 int mu_begin_window(mu_Context* ctx, string title, mu_Rect rect)
 {
     return mu_begin_window_ex(ctx, sptr(title), rect, 0, slen(title));
 }
 
+/// D string overload of `mu_begin_window_ex`.
 int mu_begin_window_ex(mu_Context* ctx, string title, mu_Rect rect, int opt)
 {
     return mu_begin_window_ex(ctx, sptr(title), rect, opt, slen(title));
 }
 
+/// Panel name with default options. See `mu_begin_panel_ex`.
 mu_Container* mu_begin_panel(mu_Context* ctx, string name)
 {
     return mu_begin_panel_ex(ctx, sptr(name), 0, slen(name));
 }
 
+/// D string overload of `mu_begin_panel_ex`.
 mu_Container* mu_begin_panel_ex(mu_Context* ctx, string name, int opt)
 {
     return mu_begin_panel_ex(ctx, sptr(name), opt, slen(name));
 }
 
+/// D string overload of `mu_get_container`.
 mu_Container* mu_get_container(mu_Context* ctx, string name)
 {
     return mu_get_container(ctx, sptr(name), slen(name));
 }
 
+/// D string overload of `mu_open_popup`.
 void mu_open_popup(mu_Context* ctx, string name)
 {
     mu_open_popup(ctx, sptr(name), slen(name));
 }
 
+/// D string overload of `mu_begin_popup`.
 int mu_begin_popup(mu_Context* ctx, string name)
 {
     return mu_begin_popup(ctx, sptr(name), slen(name));
 }
 
+/// D string overload of `mu_begin_menu`.
 int mu_begin_menu(mu_Context* ctx, string label)
 {
     return mu_begin_menu(ctx, sptr(label), slen(label));
 }
 
+/// D string overload of `mu_begin_submenu`.
 int mu_begin_submenu(mu_Context* ctx, string label)
 {
     return mu_begin_submenu(ctx, sptr(label), slen(label));
 }
 
+/// D string overload of `mu_menu_item`.
 int mu_menu_item(mu_Context* ctx, string label)
 {
     return mu_menu_item(ctx, sptr(label), slen(label));
 }
 
+/// D string overload of `mu_menu_item_ex`, empty shortcut for none.
 int mu_menu_item_ex(mu_Context* ctx, string label, string shortcut, int icon, int opt)
 {
     return mu_menu_item_ex(ctx, sptr(label), shortcut.length ? sptr(shortcut) : null,
         icon, opt, slen(label));
 }
 
+/// D string overload of `mu_input_text`.
 void mu_input_text(mu_Context* ctx, string text)
 {
     mu_input_text(ctx, sptr(text), slen(text));
 }
 
+/// D string overload of `mu_draw_text`.
 void mu_draw_text(mu_Context* ctx, mu_Font font, string str,
     mu_Vec2 pos, mu_Color color)
 {
     mu_draw_text(ctx, font, sptr(str), slen(str), pos, color);
 }
 
+/// D string overload of `mu_draw_control_text`.
 void mu_draw_control_text(mu_Context* ctx, string str, mu_Rect rect,
     int colorid, int opt)
 {
@@ -3311,6 +3446,7 @@ unittest
     assert(strlen(sfmt("x", none)) == 0);
 }
 
+/// D string overload of `mu_slider_ex`, fmt cut to `MU_MAX_FMT` bytes.
 int mu_slider_ex(mu_Context* ctx, mu_Real* value, mu_Real low, mu_Real high,
     mu_Real step, string fmt, int opt)
 {
@@ -3318,6 +3454,7 @@ int mu_slider_ex(mu_Context* ctx, mu_Real* value, mu_Real low, mu_Real high,
     return mu_slider_ex(ctx, value, low, high, step, sfmt(fmt, fbuf), opt);
 }
 
+/// D string overload of `mu_number_ex`, fmt cut to `MU_MAX_FMT` bytes.
 int mu_number_ex(mu_Context* ctx, mu_Real* value, mu_Real step,
     string fmt, int opt)
 {
@@ -3325,6 +3462,7 @@ int mu_number_ex(mu_Context* ctx, mu_Real* value, mu_Real step,
     return mu_number_ex(ctx, value, step, sfmt(fmt, fbuf), opt);
 }
 
+/// D string overload of `mu_progress_ex`, fmt cut to `MU_MAX_FMT` bytes.
 void mu_progress_ex(mu_Context* ctx, mu_Real value, mu_Real low, mu_Real high,
     string fmt, int opt, const(mu_Color)* color)
 {
