@@ -796,15 +796,6 @@ void mu_begin(mu_Context* ctx)
     ctx.frame++;
 }
 
-/// qsort comparator ordering containers by z-index.
-/// NOTE: unused, `mu_end` sorts in place.
-int mu_compare_zindex(const void* a, const void* b)
-{
-    mu_Container *A = cast(mu_Container*) a;
-    mu_Container *B = cast(mu_Container*) b;
-    return A.zindex - B.zindex;
-}
-
 /// Ends a frame, applying scroll and tab focus, resetting input and linking
 /// root containers by z-index.
 void mu_end(mu_Context* ctx)
@@ -2691,53 +2682,76 @@ void mu_end_treenode(mu_Context* ctx)
     mu_pop_id(ctx);
 }
 
-/// Draw and handles a vertical scrollbar for cnt when content cs is taller
-/// than b.
+/// Rectangle r with x/y and w/h exchanged.
+private mu_Rect mu_swap_rect(mu_Rect r)
+{
+    return mu_Rect(r.y, r.x, r.h, r.w);
+}
+
+/// Vector v with x and y exchanged.
+private mu_Vec2 mu_swap_vec2(mu_Vec2 v)
+{
+    return mu_Vec2(v.y, v.x);
+}
+
+/// Draw and handle the scrollbar for cnt along one axis when content cs
+/// overflows body b. Vertical bar goes right of b, horizontal bar below it.
 private
 void mu_scrollbar(mu_Context* ctx, mu_Container* cnt,
-    mu_Rect* b, ref mu_Vec2 cs, const(char)* name)
+    mu_Rect b, mu_Vec2 cs, bool horizontal)
 {
-    // only add scrollbar if content size is larger than body_
-    int maxscroll = cs.y - b.h;
-    if (maxscroll > 0 && b.h > 0)
+    // computed as a vertical bar, the horizontal one runs on swapped axes
+    mu_Rect body_ = b;
+    mu_Vec2 delta = ctx.mouse_delta;
+    int* scroll = &cnt.scroll.y;
+    if (horizontal)
     {
-        mu_Rect base, thumb;
-        // "!scrollbar" #y and "!scrollbar" #x
-        mu_Id id = mu_get_id(ctx, name, 11);
-
-        // get sizing / positioning
-        base = *b;
-        base.x = b.x + b.w;
-        base.w = ctx.style.scrollbar_size;
-
-        // handle input
-        mu_update_control(ctx, id, base, 0);
-        if (ctx.focus == id && ctx.mouse_down == MU_MOUSE_LEFT)
-        {
-            int thumbh = mu_max(ctx.style.thumb_size, base.h * b.h / cs.y);
-            cnt.scroll.y += ctx.mouse_delta.y * maxscroll / (base.h - thumbh);
-        }
-
-        // clamp scroll to limits
-        cnt.scroll.y = mu_clamp(cnt.scroll.y, 0, maxscroll);
-
-        // draw base and thumb
-        ctx.mu_draw_frame(ctx, base, MU_COLOR_SCROLLBASE);
-        thumb = base;
-        thumb.h = mu_max(ctx.style.thumb_size, base.h * b.h / cs.y);
-        thumb.y += cnt.scroll.y * (base.h - thumb.h) / maxscroll;
-        ctx.mu_draw_frame(ctx, thumb, MU_COLOR_SCROLLTHUMB);
-
-        // set this as the scroll_target (will get scrolled on mousewheel)
-        // if the mouse is over it
-        if (mu_mouse_over(ctx, *b))
-        {
-            ctx.scroll_target = cnt;
-        }
+        b = mu_swap_rect(b);
+        cs = mu_swap_vec2(cs);
+        delta = mu_swap_vec2(delta);
+        scroll = &cnt.scroll.x;
     }
-    else
+
+    // only add scrollbar if content size is larger than body
+    int maxscroll = cs.y - b.h;
+    if (maxscroll <= 0 || b.h <= 0)
     {
-        cnt.scroll.y = 0;
+        *scroll = 0;
+        return;
+    }
+
+    mu_Id id = horizontal ?
+        mu_get_id(ctx, cast(const(char)*) "!scrollbarx", 11) :
+        mu_get_id(ctx, cast(const(char)*) "!scrollbary", 11);
+
+    mu_Rect base = b;
+    base.x = b.x + b.w;
+    base.w = ctx.style.scrollbar_size;
+    mu_Rect thumb = base;
+    thumb.h = mu_max(ctx.style.thumb_size, base.h * b.h / cs.y);
+
+    // handle input
+    mu_update_control(ctx, id, horizontal ? mu_swap_rect(base) : base, 0);
+    if (ctx.focus == id && ctx.mouse_down == MU_MOUSE_LEFT && base.h > thumb.h)
+    {
+        *scroll += delta.y * maxscroll / (base.h - thumb.h);
+    }
+    *scroll = mu_clamp(*scroll, 0, maxscroll);
+
+    // draw base and thumb
+    thumb.y += *scroll * (base.h - thumb.h) / maxscroll;
+    if (horizontal)
+    {
+        base = mu_swap_rect(base);
+        thumb = mu_swap_rect(thumb);
+    }
+    ctx.mu_draw_frame(ctx, base, MU_COLOR_SCROLLBASE);
+    ctx.mu_draw_frame(ctx, thumb, MU_COLOR_SCROLLTHUMB);
+
+    // mouse wheel scrolls this container while hovering its body
+    if (mu_mouse_over(ctx, body_))
+    {
+        ctx.scroll_target = cnt;
     }
 }
 
@@ -2758,11 +2772,52 @@ void mu_scrollbars(mu_Context* ctx, mu_Container* cnt, mu_Rect* body_)
     {
         body_.h -= sz;
     }
-    // to create a horizontal or vertical scrollbar almost-identical code is
-    // used; only the references to `x|y` `w|h` need to be switched
-    mu_scrollbar(ctx, cnt, body_, cs, "!scrollbarx");
-    mu_scrollbar(ctx, cnt, body_, cs, "!scrollbary");
+    mu_scrollbar(ctx, cnt, *body_, cs, false);
+    mu_scrollbar(ctx, cnt, *body_, cs, true);
     mu_pop_clip_rect(ctx);
+}
+unittest
+{
+    extern(C) static int fake_width(mu_Font, const(char)*, int len) { return len < 0 ? 0 : len * 8; }
+    extern(C) static int fake_height(mu_Font) { return 16; }
+
+    mu_Context* ctx = new mu_Context;
+    mu_init(ctx);
+    ctx.text_width = &fake_width;
+    ctx.text_height = &fake_height;
+
+    // one frame of a 100x100 window holding a single w x h cell
+    static mu_Container* frame(mu_Context* ctx, const(char)* name, int w, int h)
+    {
+        mu_begin(ctx);
+        enum int OPT = MU_OPT_NOTITLE | MU_OPT_NORESIZE | MU_OPT_NOFRAME;
+        assert(mu_begin_window_ex(ctx, name, mu_Rect(0, 0, 100, 100), OPT));
+        mu_Container* cnt = mu_get_current_container(ctx);
+        mu_layout_row(ctx, 1, &w, h);
+        mu_layout_next(ctx);
+        mu_end_window(ctx);
+        mu_end(ctx);
+        return cnt;
+    }
+
+    // content size comes from the previous frame, so settle first
+    int pad2 = ctx.style.padding * 2;
+
+    // wide content: x scroll clamps to the overflow, y stays 0
+    frame(ctx, "wide", 300, 10);
+    mu_Container* cnt = frame(ctx, "wide", 300, 10);
+    cnt.scroll = mu_Vec2(1000, 1000);
+    frame(ctx, "wide", 300, 10);
+    assert(cnt.scroll.x == 300 + pad2 - 100);
+    assert(cnt.scroll.y == 0);
+
+    // tall content: y scroll clamps to the overflow, x stays 0
+    frame(ctx, "tall", 50, 300);
+    cnt = frame(ctx, "tall", 50, 300);
+    cnt.scroll = mu_Vec2(1000, 1000);
+    frame(ctx, "tall", 50, 300);
+    assert(cnt.scroll.x == 0);
+    assert(cnt.scroll.y == 300 + pad2 - 100);
 }
 
 /// Set up container's body with scrollbars (unless `MU_OPT_NOSCROLL`) and a padded
